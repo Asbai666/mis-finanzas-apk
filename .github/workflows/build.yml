@@ -28,8 +28,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Mis Finanzas 1.0 · ${{ github.run_number }}
-          body: "Mis Finanzas para Android · por Asbai Jiménez (AJM). Descarga MisFinanzas.apk e instálalo. Requiere Code.gs versión 1 para el respaldo en Google."
+          tag_name: v1.1.${{ github.run_number }}
+          name: Mis Finanzas 1.1 · ${{ github.run_number }}
+          body: "Mis Finanzas 1.1 · por Asbai Jiménez (AJM). Interfaz oscura, configuración completa de tarjetas (saldo al corte, mínimo, MSI), cargos recurrentes por tarjeta y pagos parciales. Descarga MisFinanzas.apk e instálalo. Requiere Code.gs versión 1 para el respaldo en Google."
           files: MisFinanzas.apk
           make_latest: true

@@ -53,10 +53,10 @@
       presupuesto: { gastosMes: 0, ahorroMes: 0 },
       ajustes: { anticipacion: 1, horaGastos: 21, modoGastos: 'si-no', horaPagos: 9, avisos: true },
       cuentas: [
-        { id: 'bancomer', tipo: 'tarjeta', nombre: 'Bancomer', limite: 18300, corte: 24, pago: 14, color: '#1C5FA8' },
-        { id: 'oro', tipo: 'tarjeta', nombre: 'Santander Oro', limite: 38000, corte: 9, pago: 30, color: '#B8860B' },
-        { id: 'free', tipo: 'tarjeta', nombre: 'Santander Free', limite: 61000, corte: 2, pago: 26, color: '#C0392B' },
-        { id: 'mp', tipo: 'tarjeta', nombre: 'Mercado Pago', limite: 42700, corte: 21, pago: 3, color: '#0A8FBF' },
+        { id: 'bancomer', tipo: 'tarjeta', nombre: 'Bancomer', limite: 18300, corte: 24, pago: 14, color: '#1464A5' },
+        { id: 'oro', tipo: 'tarjeta', nombre: 'Santander Oro', limite: 38000, corte: 9, pago: 30, color: '#A8842C' },
+        { id: 'free', tipo: 'tarjeta', nombre: 'Santander Free', limite: 61000, corte: 2, pago: 26, color: '#D01F25' },
+        { id: 'mp', tipo: 'tarjeta', nombre: 'Mercado Pago', limite: 42700, corte: 21, pago: 3, color: '#00A3E0' },
         { id: 'prestamo', tipo: 'fijo', nombre: 'Préstamo Mercado Pago', monto: 0, dia: 1, cada: 1, desde: m1, pagos: 0, deuda: true, adelantos: false },
         { id: 'moto', tipo: 'meta', nombre: 'Moto BMW', saldo: 0, desde: m1, hasta: '2028-11', dia: 28 },
         { id: 'pension', tipo: 'fijo', nombre: 'Pensión alimenticia', monto: 0, dia: 31, cada: 1, desde: m, pagos: 0, parcial: true },
@@ -140,7 +140,7 @@
       e.calc = r2(sum(e.contado, x => x.monto) + sum(e.msi, x => x.monto) + sum(e.rec, x => x.monto));
       e.monto = e.cap ? r2(+e.cap.pago || 0) : e.calc;
     });
-    return L.filter(e => e.limite >= S.inicio);
+    return L.filter(e => e.limite >= S.inicio || (e.cap && e.cap.inicial && +e.cap.pago > 0 && e.limite >= add(S.inicio, -45)));
   }
 
   /* ---------- todas las obligaciones (lo que hay que pagar) ---------- */
@@ -165,6 +165,18 @@
         }
       } else if (c.tipo === 'meta') {
         metaPagos(S, c, hoy, pag).forEach(push);
+      }
+    });
+    (S.recurrentes || []).filter(r => r.activo !== false && !esTarjeta(S, r.cuenta) && +r.monto > 0).forEach(r => {
+      let m = ym(S.inicio);
+      while (m <= ym(hasta)) {
+        const f = dayIn(m, +r.dia || 1);
+        const ok = (+r.cada === 12 ? +f.slice(5, 7) === +(r.mes || 1) : true) && f >= S.inicio && f <= hasta && (!r.hasta || f <= r.hasta);
+        if (ok) {
+          const o = { clave: 'R|' + r.id + '|' + m, cuenta: 'rec:' + r.id, nombre: r.nombre + ' (cargo automático)', tipo: 'rec', vence: f, monto: r2(+r.monto), auto: true };
+          push(o); if (o.vence <= hoy && o.estado !== 'pagado') { o.pagado = o.monto; o.falta = 0; o.estado = 'pagado'; }
+        }
+        m = ymAdd(m, 1);
       }
     });
     out.sort((a, b) => a.vence < b.vence ? -1 : a.vence > b.vence ? 1 : a.nombre < b.nombre ? -1 : 1);
@@ -218,7 +230,7 @@
     fut.forEach(q => { const r = resumenQ(S, q, obs, hoy); base[q.key] = r.libre; });
     for (let i = 1; i < fut.length; i++) {
       const a = fut[i - 1], b = fut[i];
-      const movibles = obs.filter(o => o.q === b.key && o.estado === 'pendiente' && !o.rezagado && (!o.corte || a.fecha > o.corte) && o.monto > 0)
+      const movibles = obs.filter(o => o.q === b.key && o.estado === 'pendiente' && !o.rezagado && !o.auto && (!o.corte || a.fecha > o.corte) && o.monto > 0)
         .sort((x, y) => y.monto - x.monto);
       for (const o of movibles) {
         const gap = base[a.key] - base[b.key];
@@ -242,7 +254,7 @@
     const abonos = S.movs.filter(x => x.tipo === 'pago' && !x.clave && enQ(x));
     const gastosL = S.movs.filter(x => x.tipo === 'gasto' && !esTarjeta(S, x.metodo) && enQ(x));
     const ahorro = sum(S.movs.filter(x => (x.tipo === 'ahorro' || x.tipo === 'retiro') && enQ(x)), x => x.tipo === 'ahorro' ? x.monto : -x.monto);
-    const tarjetaQ = sum(S.movs.filter(x => x.tipo === 'gasto' && esTarjeta(S, x.metodo) && enQ(x)), x => x.monto);
+    const tarjetaQ = sum(S.movs.filter(x => x.tipo === 'gasto' && !x.inicial && esTarjeta(S, x.metodo) && enQ(x)), x => x.monto);
     const ingreso = real > 0 ? real : est;
     const totPagos = r2(sum(pagos, costo) + sum(abonos, x => x.monto));
     const gastos = sum(gastosL, x => x.monto);
@@ -269,14 +281,15 @@
     const porCapturar = E.filter(e => e.corte < hoy && e.limite >= add(hoy, -3) && !e.cap && !(e.ob && e.ob.estado === 'pagado'));
     const capS = (S.cortes || []).filter(k => k.cuenta === id && k.corte <= hoy && +k.saldo > 0).sort((a, b) => a.corte < b.corte ? -1 : 1).pop();
     const compras = S.movs.filter(x => x.tipo === 'gasto' && x.metodo === id);
+    const comprasS = compras.filter(x => !x.noSaldo);
     const pagosT = S.movs.filter(x => x.tipo === 'pago' && x.cuenta === id);
     const rec = cargosRecurrentes(S, id, S.inicio, hoy);
     let saldo;
-    if (capS) saldo = r2(+capS.saldo + sum(compras.filter(x => x.fecha > capS.corte), x => x.monto) + sum(rec.filter(x => x.fecha > capS.corte), x => x.monto) - sum(pagosT.filter(x => x.fecha > capS.corte), x => x.monto));
+    if (capS) saldo = r2(+capS.saldo + sum(comprasS.filter(x => x.fecha > capS.corte), x => x.monto) + sum(rec.filter(x => x.fecha > capS.corte), x => x.monto) - sum(pagosT.filter(x => x.fecha > capS.corte), x => x.monto));
     else {
       const capP = (S.cortes || []).filter(k => k.cuenta === id && k.corte <= hoy).sort((a, b) => a.corte < b.corte ? -1 : 1).pop();
       const base = capP ? +capP.pago || 0 : 0, desde = capP ? capP.corte : '0000';
-      saldo = r2(base + sum(compras.filter(x => x.fecha > desde), x => x.monto) + sum(rec.filter(x => x.fecha > desde), x => x.monto) - sum(pagosT.filter(x => x.fecha > desde), x => x.monto));
+      saldo = r2(base + sum(comprasS.filter(x => x.fecha > desde), x => x.monto) + sum(rec.filter(x => x.fecha > desde), x => x.monto) - sum(pagosT.filter(x => x.fecha > desde), x => x.monto));
     }
     saldo = Math.max(0, saldo);
     const msiAct = compras.filter(x => +x.msi > 1).map(x => {
@@ -284,23 +297,26 @@
       const faltan = partes.filter(p => !p.pagada);
       return { mov: x, n: +x.msi, mensual: partes[0] ? partes[0].monto : r2(x.monto / x.msi), faltan: faltan.length, resta: sum(faltan, p => p.monto) };
     }).filter(m => m.faltan > 0);
-    const periodo = prox ? compras.filter(x => x.fecha >= prox.desde && x.fecha <= prox.corte) : [];
+    const periodo = prox ? comprasS.filter(x => x.fecha >= prox.desde && x.fecha <= prox.corte) : [];
     return { c, estados: E, prox, ultimo, proxPago, porCapturar, saldo, uso: c.limite ? Math.round(saldo / c.limite * 100) : 0, disponible: r2((c.limite || 0) - saldo), msi: msiAct, periodo, rec };
   }
 
   /* Fechas sugeridas para capturar un corte: el corte más reciente que ya pasó. */
   function corteSugerido(S, id, hoy) {
-    hoy = hoy || todayISO(); const c = cuenta(S, id); const E = estados(S, c, add(hoy, 60));
-    const e = [...E].reverse().find(x => x.corte <= hoy) || E[0];
-    return e ? { corte: e.corte, limite: e.limite, calc: e.calc, cap: e.cap } : { corte: hoy, limite: add(hoy, 20), calc: 0, cap: null };
+    hoy = hoy || todayISO(); const c = cuenta(S, id);
+    const L = cortesCalc(c, ymAdd(ym(hoy), -2), ymAdd(ym(hoy), 1)).filter(x => x.corteCalc <= hoy);
+    const b = L[L.length - 1]; if (!b) return { corte: hoy, limite: add(hoy, 20), calc: 0, cap: null };
+    const e = estados(S, c, add(hoy, 60)).find(x => x.clave === 'TC|' + id + '|' + b.limiteCalc);
+    return e ? { corte: e.corte, limite: e.limite, calc: e.calc, cap: e.cap } : { corte: b.corteCalc, limite: b.limiteCalc, calc: 0, cap: null };
   }
 
+
   /* ---------- registros del día y revisión semanal ---------- */
-  const esGasto = x => x.tipo === 'gasto';
+  const esGasto = x => x.tipo === 'gasto' && !x.inicial;
   function registroDia(S, f) { const g = S.movs.filter(x => esGasto(x) && x.fecha === f); return { n: g.length, total: sum(g, x => x.monto), sinGastos: S.marcas.sinGastos === f }; }
   function revision(S, hoy, n) {
     hoy = hoy || todayISO(); n = n || 14; const dias = [];
-    for (let i = 0; i < n; i++) { const f = add(hoy, -i); if (f < S.inicio) break; const g = S.movs.filter(x => x.fecha === f && x.tipo !== 'pago'); dias.push({ fecha: f, hoy: i === 0, items: g, gastos: g.filter(esGasto).length, total: sum(g.filter(esGasto), x => x.monto), sinGastos: S.marcas.sinGastos === f }); }
+    for (let i = 0; i < n; i++) { const f = add(hoy, -i); if (f < S.inicio) break; const g = S.movs.filter(x => x.fecha === f && x.tipo !== 'pago' && !x.inicial); dias.push({ fecha: f, hoy: i === 0, items: g, gastos: g.filter(esGasto).length, total: sum(g.filter(esGasto), x => x.monto), sinGastos: S.marcas.sinGastos === f }); }
     const u = S.marcas.revision; const hace = u ? diff(hoy, u) : null;
     return { dias, vacios: dias.filter(d => !d.gastos && !d.sinGastos).length, total: sum(dias, d => d.total), ultima: u, hace, toca: diff(hoy, S.inicio) >= 6 && (hace === null || hace >= 7) };
   }
@@ -308,13 +324,13 @@
   /* ---------- pendientes para Inicio ---------- */
   function pendientes(S, P) {
     const hoy = P.hoy, T = [], A = P.actual;
-    P.obligaciones.filter(o => o.vencido).forEach(o => T.push({ k: 'vencido', o, prio: 0 }));
+    P.obligaciones.filter(o => o.vencido && !o.auto).forEach(o => T.push({ k: 'vencido', o, prio: 0 }));
     tarjetas(S).forEach(c => tarjeta(S, c.id, hoy, P).porCapturar.forEach(e => T.push({ k: 'corte', c, e, prio: 1 })));
     const rq = A && A.fecha <= hoy && !(A.ingresoReal > 0);
     if (rq) T.push({ k: 'deposito', q: A, prio: 2 });
     const r = registroDia(S, hoy); if (!r.n && !r.sinGastos) T.push({ k: 'gastos', prio: 3 });
     const rv = revision(S, hoy); if (rv.toca) T.push({ k: 'revision', rv, prio: 4 });
-    if (A) A.pagos.filter(o => o.estado !== 'pagado' && !o.vencido).forEach(o => T.push({ k: 'pago', o, prio: 5 }));
+    if (A) A.pagos.filter(o => o.estado !== 'pagado' && !o.vencido && !o.auto).forEach(o => T.push({ k: 'pago', o, prio: 5 }));
     return T.sort((a, b) => a.prio - b.prio);
   }
 
@@ -324,7 +340,7 @@
     if (aj.avisos === false) return [];
     const at = (f, min) => f + 'T' + String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
     const porDia = {};
-    P.obligaciones.filter(o => o.estado !== 'pagado' && o.monto > 0).forEach(o => {
+    P.obligaciones.filter(o => o.estado !== 'pagado' && o.monto > 0 && !o.auto).forEach(o => {
       if (o.pagarEl >= hoy && o.pagarEl <= fin) (porDia[o.pagarEl] = porDia[o.pagarEl] || []).push(o);
       if (o.vence >= hoy && o.vence <= fin && o.vence !== o.pagarEl) A.push({ id: 'V|' + o.clave, at: at(o.vence, hP + 30), kind: 'vence', titulo: 'Hoy vence ' + o.nombre, texto: money(o.falta) + '. Si ya lo pagaste, márcalo en la app.' });
     });
@@ -343,7 +359,7 @@
   /* ---------- para Google Calendar y la hoja ---------- */
   function eventos(S, P) {
     const hoy = P.hoy, fin = add(hoy, 120);
-    return P.obligaciones.filter(o => o.estado !== 'pagado' && o.monto > 0 && o.pagarEl <= fin && o.vence >= add(hoy, -1)).map(o => ({
+    return P.obligaciones.filter(o => o.estado !== 'pagado' && !o.auto && o.monto > 0 && o.pagarEl <= fin && o.vence >= add(hoy, -1)).map(o => ({
       clave: o.clave, fecha: o.pagarEl < hoy ? hoy : o.pagarEl,
       titulo: 'Pagar ' + (o.tipo === 'tarjeta' ? 'la tarjeta ' : '') + o.nombre + ', ' + Math.round(o.falta) + ' pesos. Vence el ' + voz(o.vence),
       desc: o.nombre + '\nMonto: ' + money2(o.falta) + (o.estimado ? ' (estimado con tus compras; captura el corte para el monto exacto)' : '') + '\nFecha límite: ' + voz(o.vence) + '\nSe paga con tu ' + (P.qs.find(q => q.key === o.q) || {}).nombre + '\n\nMárcalo como pagado en Mis Finanzas.'
